@@ -236,6 +236,15 @@
   .install-banner { background: var(--accent-bg); border-radius: var(--radius); margin: 12px 16px 0; padding: 12px 14px; display: flex; align-items: flex-start; gap: 10px; }
   .install-banner-text { flex: 1; font-size: 13px; color: var(--accent); line-height: 1.5; }
   .install-banner-close { background: none; border: none; color: var(--accent); font-size: 18px; cursor: pointer; padding: 0; line-height: 1; flex-shrink: 0; }
+.code-search-input { text-align: left; }
+.cpt-search-dropdown { position: fixed; display: none; background: var(--surface); border-radius: var(--radius); border: 0.5px solid var(--border); box-shadow: 0 6px 24px rgba(0,0,0,0.25); z-index: 500; max-height: 260px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.cpt-search-item { padding: 10px 14px; border-top: 0.5px solid var(--border); cursor: pointer; }
+.cpt-search-item:first-child { border-top: none; }
+.cpt-search-item:active { background: var(--surface2); }
+.cpt-search-item-code { font-size: 14px; font-weight: 600; color: var(--text); }
+.cpt-search-item-name { font-size: 12px; color: var(--text3); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cpt-search-empty { padding: 14px; font-size: 13px; color: var(--text3); text-align: center; }
+.cpt-search-manual { color: var(--accent); cursor: pointer; font-weight: 500; }
 </style>
 </head>
 <body>
@@ -708,7 +717,8 @@ function makeCodeLine(idx, preCode) {
     </div>
     <div class="form-row">
       <label class="form-label">CPT code</label>
-      <select class="form-input code-sel" onchange="onCodeLineChange(this)">${selectHTML}</select>
+      <input class="form-input code-search-input" type="text" placeholder="Type code or description…" autocomplete="off" autocorrect="off" spellcheck="false">
+      <select class="code-sel" style="display:none" onchange="onCodeLineChange(this)">${selectHTML}</select>
     </div>
     <div class="form-row">
       <label class="form-label">Units</label>
@@ -719,11 +729,126 @@ function makeCodeLine(idx, preCode) {
       <input class="form-input code-rvu" type="number" step="0.01" placeholder="auto-filled">
     </div>`;
   if (preCode) {
-    div.querySelector('.code-sel').value = preCode;
-    const rec = CPT_DB.find(c=>c.code===preCode);
-    if (rec) div.querySelector('.code-rvu').value = rec.rvu;
+    selectCodeForLine(div, preCode);
   }
+
+  const searchInput = div.querySelector('.code-search-input');
+  searchInput.addEventListener('focus', () => showCptDropdown(searchInput, div));
+  searchInput.addEventListener('input', () => {
+    if (!searchInput.value.trim()) {
+      const sel = div.querySelector('.code-sel');
+      sel.value = '';
+      onCodeLineChange(sel);
+      hideCptDropdown();
+      return;
+    }
+    showCptDropdown(searchInput, div);
+  });
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const results = searchCptCodes(searchInput.value);
+      if (results.length) selectCodeForLine(div, results[0].code);
+      hideCptDropdown();
+      searchInput.blur();
+    } else if (e.key === 'Escape') {
+      hideCptDropdown();
+      searchInput.blur();
+    }
+  });
+  searchInput.addEventListener('blur', () => {
+    setTimeout(() => { if (_cptActiveLine === div) hideCptDropdown(); }, 120);
+  });
+
   return div;
+}
+
+function selectCodeForLine(line, code) {
+  const sel = line.querySelector('.code-sel');
+  const searchInput = line.querySelector('.code-search-input');
+  sel.value = code;
+  onCodeLineChange(sel);
+  if (searchInput) {
+    if (code === '__other__') {
+      searchInput.value = '';
+    } else {
+      const rec = CPT_UNIQUE.find(c => c.code === code);
+      searchInput.value = rec ? `${rec.code} \u2014 ${rec.name}` : code;
+    }
+  }
+}
+
+function searchCptCodes(query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const starts = [];
+  const contains = [];
+  CPT_UNIQUE.forEach(c => {
+    const code = c.code.toLowerCase();
+    const name = c.name.toLowerCase();
+    if (code.startsWith(q)) starts.push(c);
+    else if (code.includes(q) || name.includes(q)) contains.push(c);
+  });
+  return [...starts, ...contains].slice(0, 8);
+}
+
+let _cptDropdown = null;
+let _cptActiveLine = null;
+
+function getCptDropdown() {
+  if (!_cptDropdown) {
+    _cptDropdown = document.createElement('div');
+    _cptDropdown.className = 'cpt-search-dropdown';
+    document.body.appendChild(_cptDropdown);
+    window.addEventListener('scroll', hideCptDropdown, true);
+    window.addEventListener('resize', hideCptDropdown);
+  }
+  return _cptDropdown;
+}
+
+function positionCptDropdown(dd, input) {
+  const r = input.getBoundingClientRect();
+  dd.style.left = r.left + 'px';
+  dd.style.top = (r.bottom + 4) + 'px';
+  dd.style.width = r.width + 'px';
+}
+
+function showCptDropdown(input, line) {
+  const dd = getCptDropdown();
+  _cptActiveLine = line;
+  const results = searchCptCodes(input.value);
+  if (!results.length) {
+    if (!input.value.trim()) { hideCptDropdown(); return; }
+    const manualCode = input.value.trim().toUpperCase();
+    dd.innerHTML = `<div class="cpt-search-empty">No match. <span class="cpt-search-manual">Enter "${manualCode}" manually</span></div>`;
+    const manualBtn = dd.querySelector('.cpt-search-manual');
+    manualBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      selectCodeForLine(line, '__other__');
+      const customInput = line.querySelector('.code-custom');
+      if (customInput) customInput.value = manualCode;
+      input.value = `${manualCode} \u2014 custom code`;
+      hideCptDropdown();
+    });
+  } else {
+    dd.innerHTML = results.map(c =>
+      `<div class="cpt-search-item" data-code="${c.code}"><div class="cpt-search-item-code">${c.code}</div><div class="cpt-search-item-name">${c.name}</div></div>`
+    ).join('');
+    dd.querySelectorAll('.cpt-search-item').forEach(item => {
+      item.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        selectCodeForLine(line, item.dataset.code);
+        hideCptDropdown();
+      });
+    });
+  }
+  positionCptDropdown(dd, input);
+  dd.style.display = 'block';
+}
+
+function hideCptDropdown() {
+  if (_cptDropdown) _cptDropdown.style.display = 'none';
+  _cptActiveLine = null;
 }
 
 function addCodeLine(preCode) {
@@ -787,7 +912,7 @@ function renderQuickChips() {
       let filled = false;
       for (const line of lines) {
         const sel = line.querySelector('.code-sel');
-        if (!sel.value) { sel.value = code; onCodeLineChange(sel); filled = true; break; }
+        if (!sel.value) { selectCodeForLine(line, code); filled = true; break; }
       }
       if (!filled) addCodeLine(code);
     };
